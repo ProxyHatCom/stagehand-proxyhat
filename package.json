@@ -1,6 +1,6 @@
 {
   "name": "stagehand-proxyhat",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Route Stagehand's local browser through ProxyHat residential proxies — a pinned sticky IP per agent session, geo-targeting, and rotating IPs.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
