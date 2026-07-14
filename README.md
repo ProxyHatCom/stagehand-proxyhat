@@ -7,6 +7,10 @@ Route [Stagehand](https://stagehand.dev)'s local browser through [ProxyHat](http
 [![npm](https://img.shields.io/npm/v/stagehand-proxyhat)](https://www.npmjs.com/package/stagehand-proxyhat)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+> [!TIP]
+> **Recommended proxies — [ProxyHat](https://proxyhat.com?utm_source=github&utm_medium=readme&utm_campaign=stagehand&utm_content=callout) residential IPs.** Every feature in this package is tested end-to-end against ProxyHat and works great. First-class integration; also works with any proxy, or none.
+
+
 ## Why
 
 [Stagehand](https://github.com/browserbase/stagehand) drives an AI agent over a browser (Playwright under the hood). When you run it **locally** (`env: "LOCAL"`), that browser goes out from your own datacenter IP — which gets your agent blocked, CAPTCHA'd, and rate-limited. This package plugs ProxyHat's residential IPs (50M+ across 148+ countries) into Stagehand's local browser through its first-class proxy option, and maps **each Stagehand instance to one pinned residential IP** for its whole agent session — mimicking a real user. No boilerplate.
