@@ -34,11 +34,11 @@ describe("buildStagehandProxy", () => {
   it("reflects geo targeting in the username", () => {
     const proxy = buildStagehandProxy(creds, {
       sticky: false,
-      targeting: { country: "us", region: "california", city: "new york", filter: "high" },
+      targeting: { country: "us", region: "california", city: "los angeles", filter: "high" },
     });
     expect(proxy.username).toContain("country-us");
     expect(proxy.username).toContain("region-california");
-    expect(proxy.username).toContain("city-new_york");
+    expect(proxy.username).toContain("city-los_angeles");
     expect(proxy.username).toContain("filter-high");
   });
 
@@ -55,5 +55,22 @@ describe("buildStagehandProxy", () => {
   it("omits bypass when not set", () => {
     const proxy = buildStagehandProxy(creds, {});
     expect(proxy.bypass).toBeUndefined();
+  });
+
+  it("throws when city is set without region", () => {
+    expect(() => buildStagehandProxy(creds, { targeting: { country: "us", city: "los_angeles" } })).toThrow(
+      /city requires targeting.region/,
+    );
+  });
+
+  it("accepts region + city", () => {
+    const proxy = buildStagehandProxy(creds, { targeting: { country: "us", region: "california", city: "los_angeles" } });
+    expect(proxy.username).toContain("region-california-city-los_angeles");
+  });
+
+  it.each(["any", "ANY", " ", ""])("treats region %j as missing for the city check", (region) => {
+    expect(() => buildStagehandProxy(creds, { targeting: { country: "us", region, city: "los_angeles" } })).toThrow(
+      /city requires targeting.region/,
+    );
   });
 });

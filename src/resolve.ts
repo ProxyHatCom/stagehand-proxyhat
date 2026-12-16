@@ -20,6 +20,27 @@ function env(name: string): string | undefined {
 }
 
 /**
+ * Auto-selection requires an explicit active status and excludes provisioning
+ * and suspended sub-users.
+ * A traffic limit binds only when `is_traffic_limited` is set — then `traffic_limit: 0`
+ * means no traffic, never unlimited.
+ */
+function isUsableSubUser(s: unknown): boolean {
+  const u = s as {
+    suspended_at?: string | null;
+    provisioning?: boolean;
+    lifecycle_status?: string;
+    is_traffic_limited?: boolean;
+    traffic_limit: number;
+    used_traffic: number;
+  };
+  if (u.suspended_at || u.provisioning) return false;
+  if (u.lifecycle_status !== "active") return false;
+  if (u.is_traffic_limited) return u.used_traffic < u.traffic_limit;
+  return true;
+}
+
+/**
  * Resolve gateway credentials from explicit options or the environment.
  *
  * Precedence: explicit `username`/`password` (or `PROXYHAT_USERNAME`/`PASSWORD`)
@@ -42,16 +63,14 @@ export async function resolveCredentials(options: CredentialOptions = {}): Promi
   const client = new ProxyHat({ apiKey, baseUrl: options.baseUrl });
   const list = await client.sub_users.list();
   const want = (options.subUser ?? env("PROXYHAT_SUBUSER"))?.trim();
-  const usable = list.filter(
-    (s) => !s.suspended_at && (s.traffic_limit === 0 || s.used_traffic < s.traffic_limit),
-  );
+  const usable = list.filter(isUsableSubUser);
   const chosen = want ? list.find((s) => s.uuid === want || s.name === want) : usable[0];
 
   if (!chosen?.proxy_username || !chosen?.proxy_password) {
     throw new Error(
       want
         ? `stagehand-proxyhat: no sub-user matched "${want}" (or it has no proxy credentials).`
-        : "stagehand-proxyhat: no usable sub-user found (all suspended or out of traffic). " +
+        : "stagehand-proxyhat: no usable sub-user found (none active with available traffic). " +
           "Create one, top up, or pass { subUser }.",
     );
   }

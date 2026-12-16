@@ -63,6 +63,13 @@ export function buildStagehandProxy(
   credentials: ResolvedCredentials,
   options: ProxyHatProxyOptions = {},
 ): StagehandProxy {
+  const region = options.targeting?.region?.trim().toLowerCase();
+  if (options.targeting?.city && (!region || region === "any")) {
+    throw new Error(
+      "stagehand-proxyhat: targeting.city requires targeting.region (e.g. region: \"california\", city: \"los_angeles\"); " +
+        "the gateway cannot resolve a city on its own (region \"any\" or empty counts as missing).",
+    );
+  }
   const sticky = options.sticky !== false;
   const base: ConnectionTargeting = { ...options.targeting };
 

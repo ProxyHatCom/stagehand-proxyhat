@@ -1,6 +1,6 @@
 {
   "name": "stagehand-proxyhat",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Route Stagehand's local browser through ProxyHat residential proxies — a pinned sticky IP per agent session, geo-targeting, and rotating IPs.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -22,7 +22,8 @@
   ],
   "scripts": {
     "build": "tsup",
-    "lint": "tsc --noEmit",
+    "lint": "tsc -p tsconfig.lint.json",
+    "typecheck:v4": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution bundler examples/v4.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "prepublishOnly": "npm run build"
@@ -53,10 +54,11 @@
     "node": ">=18"
   },
   "dependencies": {
+    "proxy-chain": "^2.7.1",
     "proxyhat": "^0.2.0"
   },
   "peerDependencies": {
-    "@browserbasehq/stagehand": ">=2"
+    "@browserbasehq/stagehand": ">=3 <5"
   },
   "devDependencies": {
     "@browserbasehq/stagehand": "^3.7.0",

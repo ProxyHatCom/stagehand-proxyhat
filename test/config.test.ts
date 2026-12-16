@@ -1,6 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 const listMock = vi.fn();
+const upstreams: Array<{ server: string; username: string; password: string; bypass?: string }> = [];
+const closeMock = vi.fn(async () => {});
+const last = () => upstreams[upstreams.length - 1]!;
+
+// The real forwarder binds a local port; here we only record what it would forward to.
+vi.mock("../src/forwarder.js", () => ({
+  startLocalForwarder: async (up: { server: string; username: string; password: string; bypass?: string }) => {
+    upstreams.push(up);
+    return { proxy: { server: "http://127.0.0.1:55555", ...(up.bypass ? { bypass: up.bypass } : {}) }, close: closeMock };
+  },
+}));
 
 // Mock the SDK sub-user lookup so the API-key path never hits the network.
 vi.mock("proxyhat", async (importOriginal) => {
@@ -14,10 +25,12 @@ vi.mock("proxyhat", async (importOriginal) => {
 });
 
 // Imported after the mock is registered.
-const { proxyhatProxy, proxyhatStagehandConfig } = await import("../src/index.js");
+const { proxyhatProxy, proxyhatStagehandConfig, proxyhatLaunchOptions } = await import("../src/index.js");
 
 afterEach(() => {
   listMock.mockReset();
+  closeMock.mockClear();
+  upstreams.length = 0;
 });
 
 describe("proxyhatProxy", () => {
@@ -29,7 +42,7 @@ describe("proxyhatProxy", () => {
 
   it("uses SDK-resolved credentials from an API key", async () => {
     listMock.mockResolvedValue([
-      { uuid: "2", name: "live", suspended_at: null, traffic_limit: 0, used_traffic: 5, proxy_username: "gwu", proxy_password: "gwp" },
+      { uuid: "2", name: "live", lifecycle_status: "active", suspended_at: null, traffic_limit: 0, used_traffic: 5, proxy_username: "gwu", proxy_password: "gwp" },
     ]);
     const proxy = await proxyhatProxy({ apiKey: "ph_key", targeting: { country: "us" } });
     expect(proxy.server).toBe("http://gate.proxyhat.com:8080");
@@ -39,41 +52,46 @@ describe("proxyhatProxy", () => {
 });
 
 describe("proxyhatStagehandConfig", () => {
-  it("puts the proxy on localBrowserLaunchOptions.proxy and defaults env to LOCAL", async () => {
-    const config = await proxyhatStagehandConfig({ username: "u", password: "p", targeting: { country: "us" } });
+  it("hands Stagehand a credential-less local proxy and defaults env to LOCAL", async () => {
+    const { config } = await proxyhatStagehandConfig({ username: "u", password: "p", targeting: { country: "us" } });
     expect(config.env).toBe("LOCAL");
-    const proxy = config.localBrowserLaunchOptions.proxy;
-    expect(proxy.server).toBe("http://gate.proxyhat.com:8080");
-    expect(proxy.username).toContain("u-country-us");
-    expect(proxy.password).toBe("p");
+    expect(config.localBrowserLaunchOptions.proxy).toEqual({ server: "http://127.0.0.1:55555" });
+    // ...and the forwarder was pointed at the credentialed gateway.
+    expect(last().server).toBe("http://gate.proxyhat.com:8080");
+    expect(last().username).toContain("u-country-us");
+    expect(last().password).toBe("p");
+  });
+
+  it("exposes close() that stops the forwarder", async () => {
+    const { close } = await proxyhatStagehandConfig({ username: "u", password: "p" });
+    await close();
+    expect(closeMock).toHaveBeenCalledTimes(1);
   });
 
   it("carries geo targeting and a sticky sid by default", async () => {
-    const config = await proxyhatStagehandConfig({
+    await proxyhatStagehandConfig({
       username: "u",
       password: "p",
-      targeting: { country: "de", city: "berlin" },
+      targeting: { country: "us", region: "california", city: "los_angeles" },
     });
-    const username = config.localBrowserLaunchOptions.proxy.username;
-    expect(username).toContain("country-de");
-    expect(username).toContain("city-berlin");
-    expect(username).toContain("-sid-");
-    expect(username).toContain("-ttl-30m");
+    expect(last().username).toContain("country-us-region-california-city-los_angeles");
+    expect(last().username).toContain("-sid-");
+    expect(last().username).toContain("-ttl-30m");
   });
 
   it("rotates (no sid) when sticky is false", async () => {
-    const config = await proxyhatStagehandConfig({ username: "u", password: "p", sticky: false });
-    expect(config.localBrowserLaunchOptions.proxy.username).not.toContain("-sid-");
+    await proxyhatStagehandConfig({ username: "u", password: "p", sticky: false });
+    expect(last().username).not.toContain("-sid-");
   });
 
   it("mints a distinct pinned IP per call by default", async () => {
-    const a = await proxyhatStagehandConfig({ username: "u", password: "p", targeting: { country: "us" } });
-    const b = await proxyhatStagehandConfig({ username: "u", password: "p", targeting: { country: "us" } });
-    expect(a.localBrowserLaunchOptions.proxy.username).not.toBe(b.localBrowserLaunchOptions.proxy.username);
+    await proxyhatStagehandConfig({ username: "u", password: "p", targeting: { country: "us" } });
+    await proxyhatStagehandConfig({ username: "u", password: "p", targeting: { country: "us" } });
+    expect(upstreams[0]!.username).not.toBe(upstreams[1]!.username);
   });
 
   it("merges over baseConfig, preserving its keys and letting our proxy win", async () => {
-    const config = await proxyhatStagehandConfig(
+    const { config } = await proxyhatStagehandConfig(
       { username: "u", password: "p" },
       {
         env: "LOCAL",
@@ -86,31 +104,45 @@ describe("proxyhatStagehandConfig", () => {
         },
       } as const,
     );
-    // Base keys preserved.
+    expectTypeOf(config.localBrowserLaunchOptions.headless).toEqualTypeOf<false>();
+    expectTypeOf(config.localBrowserLaunchOptions.proxy).toEqualTypeOf<{ server: string; bypass?: string }>();
     expect(config.model).toBe("openai/gpt-4o");
     expect(config.verbose).toBe(1);
     expect(config.systemPrompt).toBe("be concise");
-    // Existing launch options preserved.
     expect(config.localBrowserLaunchOptions.headless).toBe(false);
-    // Our proxy wins over the one in baseConfig.
-    expect(config.localBrowserLaunchOptions.proxy.server).toBe("http://gate.proxyhat.com:8080");
-    expect(config.localBrowserLaunchOptions.proxy.password).toBe("p");
+    expect(config.localBrowserLaunchOptions.proxy).toEqual({ server: "http://127.0.0.1:55555" });
   });
 
   it("preserves a baseConfig env instead of forcing LOCAL", async () => {
-    const config = await proxyhatStagehandConfig(
-      { username: "u", password: "p" },
-      { env: "BROWSERBASE" } as const,
-    );
+    const { config } = await proxyhatStagehandConfig({ username: "u", password: "p" }, { env: "BROWSERBASE" } as const);
     expect(config.env).toBe("BROWSERBASE");
   });
 
   it("resolves credentials from an API key via the SDK", async () => {
     listMock.mockResolvedValue([
-      { uuid: "2", name: "live", suspended_at: null, traffic_limit: 0, used_traffic: 5, proxy_username: "gwu", proxy_password: "gwp" },
+      { uuid: "2", name: "live", lifecycle_status: "active", suspended_at: null, traffic_limit: 0, used_traffic: 5, proxy_username: "gwu", proxy_password: "gwp" },
     ]);
-    const config = await proxyhatStagehandConfig({ apiKey: "ph_key", targeting: { country: "us" } });
-    expect(config.localBrowserLaunchOptions.proxy.username).toContain("gwu-country-us");
-    expect(config.localBrowserLaunchOptions.proxy.password).toBe("gwp");
+    await proxyhatStagehandConfig({ apiKey: "ph_key", targeting: { country: "us" } });
+    expect(last().username).toContain("gwu-country-us");
+    expect(last().password).toBe("gwp");
+  });
+
+  it("passes bypass to the local proxy", async () => {
+    const { config } = await proxyhatStagehandConfig({ username: "u", password: "p", bypass: "*.internal" });
+    expect(config.localBrowserLaunchOptions.proxy).toEqual({ server: "http://127.0.0.1:55555", bypass: "*.internal" });
+  });
+});
+
+describe("proxyhatLaunchOptions", () => {
+  it("returns credential-less launch options merged over base options, plus close()", async () => {
+    const { launchOptions, close } = await proxyhatLaunchOptions(
+      { username: "u", password: "p" },
+      { headless: true, proxy: { server: "http://ignored:1", username: "old", password: "old" } } as const,
+    );
+    expectTypeOf(launchOptions.headless).toEqualTypeOf<true>();
+    expectTypeOf(launchOptions.proxy).toEqualTypeOf<{ server: string; bypass?: string }>();
+    expect(launchOptions).toEqual({ headless: true, proxy: { server: "http://127.0.0.1:55555" } });
+    await close();
+    expect(closeMock).toHaveBeenCalledTimes(1);
   });
 });
