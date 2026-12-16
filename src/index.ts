@@ -54,6 +54,53 @@ export async function proxyhatProxy(options: ProxyHatOptions = {}): Promise<Stag
 }
 
 /**
+ * Stagehand **4.x**: build the launch options for `localBrowser.launch()` — your own
+ * `baseOptions` (headless, userDataDir, …) with the ProxyHat proxy set on `proxy`.
+ *
+ * ```ts
+ * import { Stagehand, localBrowser } from "@browserbasehq/stagehand";
+ * import { proxyhatLaunchOptions } from "stagehand-proxyhat";
+ *
+ * const browser = await localBrowser.launch(await proxyhatLaunchOptions({ apiKey, targeting: { country: "us" } }));
+ * const stagehand = await Stagehand.create({ browser, model: "openai/gpt-4o" });
+ * ```
+ *
+ * Also valid on 3.x as `localBrowserLaunchOptions`.
+ */
+export async function proxyhatLaunchOptions<T extends Record<string, unknown> = Record<string, unknown>>(
+  options: ProxyHatOptions = {},
+  baseOptions?: T,
+): Promise<T & { proxy: StagehandProxy }> {
+  const proxy = await proxyhatProxy(options);
+  return { ...(baseOptions ?? ({} as T)), proxy };
+}
+
+/**
+ * Stagehand **4.x** shortcut: launch a local browser behind ProxyHat and return the
+ * `StagehandBrowser` to pass to `Stagehand.create({ browser })`. Imports
+ * `@browserbasehq/stagehand` lazily and throws a clear error on 3.x (which has no
+ * `localBrowser`; use {@link proxyhatStagehandConfig} there).
+ */
+export async function proxyhatLocalBrowser(
+  options: ProxyHatOptions = {},
+  baseOptions?: Record<string, unknown>,
+): Promise<unknown> {
+  const launchOptions = await proxyhatLaunchOptions(options, baseOptions);
+  const mod = (await import("@browserbasehq/stagehand")) as {
+    localBrowser?: { launch(o: unknown): Promise<unknown> };
+  };
+  if (!mod.localBrowser) {
+    throw new Error(
+      "stagehand-proxyhat: this @browserbasehq/stagehand has no `localBrowser` (it is 3.x). " +
+        "Use proxyhatStagehandConfig() with `new Stagehand(config)` on 3.x, or upgrade to 4.x.",
+    );
+  }
+  return mod.localBrowser.launch(launchOptions);
+}
+
+/**
+ * **Stagehand 3.x only** (`new Stagehand({ env, localBrowserLaunchOptions })`; 4.x replaced
+ * this with `Stagehand.create({ browser })` — use {@link proxyhatLocalBrowser} there).
  * Build a Stagehand constructor config routed through ProxyHat residential proxies.
  *
  * Returns a `ConstructorParams`-shaped object (v3 `V3Options`) with the ProxyHat

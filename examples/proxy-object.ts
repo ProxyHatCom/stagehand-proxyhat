@@ -12,7 +12,7 @@ import { proxyhatProxy } from "stagehand-proxyhat";
 
 const proxy = await proxyhatProxy({
   apiKey: process.env.PROXYHAT_API_KEY,
-  targeting: { country: "de", city: "berlin" },
+  targeting: { country: "de" },
 });
 
 const stagehand = new Stagehand({
@@ -23,7 +23,7 @@ const stagehand = new Stagehand({
 await stagehand.init();
 
 const page = stagehand.context.pages()[0];
-await page.goto("https://httpbin.org/ip"); // exits from a Berlin residential IP
+await page.goto("https://httpbin.org/ip"); // exits from a German residential IP
 console.log(await page.content());
 
 await stagehand.close();

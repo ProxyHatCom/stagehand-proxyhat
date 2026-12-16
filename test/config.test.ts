@@ -52,11 +52,11 @@ describe("proxyhatStagehandConfig", () => {
     const config = await proxyhatStagehandConfig({
       username: "u",
       password: "p",
-      targeting: { country: "de", city: "berlin" },
+      targeting: { country: "us", region: "california", city: "los_angeles" },
     });
     const username = config.localBrowserLaunchOptions.proxy.username;
-    expect(username).toContain("country-de");
-    expect(username).toContain("city-berlin");
+    expect(username).toContain("country-us");
+    expect(username).toContain("city-los_angeles");
     expect(username).toContain("-sid-");
     expect(username).toContain("-ttl-30m");
   });

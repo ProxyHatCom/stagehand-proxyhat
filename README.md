@@ -13,7 +13,7 @@ Route [Stagehand](https://stagehand.dev)'s local browser through [ProxyHat](http
 
 ## Why
 
-[Stagehand](https://github.com/browserbase/stagehand) drives an AI agent over a browser (Playwright under the hood). When you run it **locally** (`env: "LOCAL"`), that browser goes out from your own datacenter IP — which gets your agent blocked, CAPTCHA'd, and rate-limited. This package plugs ProxyHat's residential IPs (50M+ across 148+ countries) into Stagehand's local browser through its first-class proxy option, and maps **each Stagehand instance to one pinned residential IP** for its whole agent session — mimicking a real user. No boilerplate.
+[Stagehand](https://github.com/browserbase/stagehand) drives an AI agent over a browser (Playwright under the hood). When you run it **locally** (`env: "LOCAL"`), that browser goes out from your own datacenter IP — which gets your agent blocked, CAPTCHA'd, and rate-limited. This package plugs ProxyHat's residential IPs (50M+ across 195+ countries) into Stagehand's local browser through its first-class proxy option, and maps **each Stagehand instance to one pinned residential IP** for its whole agent session — mimicking a real user. No boilerplate.
 
 ## Install
 
@@ -21,9 +21,27 @@ Route [Stagehand](https://stagehand.dev)'s local browser through [ProxyHat](http
 npm install stagehand-proxyhat
 ```
 
-`@browserbasehq/stagehand` is a peer dependency — bring your own version (`>=2`).
+`@browserbasehq/stagehand` is a peer dependency — bring your own version: **`>=3 <5`** (3.x and 4.x are both supported; tested on 3.7 and 4.5). Stagehand 2.x is no longer covered.
 
-## Quick start
+## Quick start (Stagehand 4.x)
+
+Stagehand 4 replaced `new Stagehand({ env, localBrowserLaunchOptions })` with `Stagehand.create({ browser })`; the proxy goes into `localBrowser.launch({ proxy })`:
+
+```ts
+import { Stagehand } from "@browserbasehq/stagehand";
+import { proxyhatLocalBrowser } from "stagehand-proxyhat";
+
+// An API key auto-selects an active residential sub-user.
+const browser = await proxyhatLocalBrowser(
+  { apiKey: process.env.PROXYHAT_API_KEY, targeting: { country: "us" } },
+  { headless: true }, // any other localBrowser.launch() option
+);
+const stagehand = await Stagehand.create({ browser, model: "openai/gpt-4o" });
+```
+
+Prefer to call `localBrowser.launch` yourself? `await proxyhatLaunchOptions({ apiKey, targeting })` returns the launch options with `proxy` set.
+
+## Quick start (Stagehand 3.x)
 
 ```ts
 import { Stagehand } from "@browserbasehq/stagehand";
@@ -47,7 +65,7 @@ Get an API key at [proxyhat.com](https://proxyhat.com?utm_source=github&utm_medi
 
 ## Where the proxy lands
 
-Stagehand's local browser reads its proxy from **`localBrowserLaunchOptions.proxy`** (a Playwright-shaped `{ server, username, password, bypass }`). `proxyhatStagehandConfig` returns a full Stagehand constructor config (v3 `V3Options`, formerly `ConstructorParams`) with that field filled in; `proxyhatProxy` returns just the proxy object if you'd rather set it yourself.
+Stagehand's local browser reads a Playwright-shaped `{ server, username, password, bypass }` proxy: on **4.x** from `localBrowser.launch({ proxy })`, on **3.x** from **`localBrowserLaunchOptions.proxy`**. The 3.x helper below is `proxyhatStagehandConfig`; on 4.x use `proxyhatLocalBrowser` / `proxyhatLaunchOptions`. `proxyhatStagehandConfig` returns a full Stagehand constructor config (3.x `V3Options`) with that field filled in; `proxyhatProxy` returns just the proxy object if you'd rather set it yourself.
 
 > The proxy only applies to `env: "LOCAL"`. In `env: "BROWSERBASE"` the browser runs in Browserbase's cloud and proxies are configured there instead — `proxyhatStagehandConfig` preserves whatever `env` you pass but the proxy field is only honoured locally.
 
@@ -71,12 +89,14 @@ const config = await proxyhatStagehandConfig({
   targeting: {
     country: "us",      // ISO code or "any" (default)
     region: "california",
-    city: "new_york",
+    city: "los_angeles",
     filter: "high",     // AI IP-quality tier
   },
   stickyTtl: "30m",     // sticky-session lifetime (default "30m")
 });
 ```
+
+`city` is only valid together with `region`; the package throws otherwise.
 
 ### Sticky IP per agent session
 
@@ -116,9 +136,17 @@ const proxy = buildStagehandProxy(credentials, { targeting: { country: "us" } })
 // -> { server: "http://gate.proxyhat.com:8080", username: "…-country-us-sid-…-ttl-30m", password: "…" }
 ```
 
+## Parallel use
+
+A sticky session id (`sid`) pins one IP, and a single sid saturates at about 4-5 parallel tunnels. Create one proxy / browser per parallel worker — every `proxyhatProxy()`, `proxyhatLocalBrowser()` or `proxyhatStagehandConfig()` call mints a fresh sid, so don't reuse one proxy object across many workers. For search/scraping at volume use `sticky: false` (rotating IP).
+
 ## How it works
 
 `proxyhatProxy` (and `proxyhatStagehandConfig`) resolves your gateway credentials once (via the official [`proxyhat`](https://www.npmjs.com/package/proxyhat) SDK), then builds the proxy object Stagehand's local browser expects: `server` points at the ProxyHat gateway (`gate.proxyhat.com:8080` for HTTP, `:1080` for SOCKS5) and `username` carries the targeting grammar. With stickiness on it mints a `sid`/`ttl` so the session keeps one pinned IP; with `sticky: false` it omits the `sid` so the gateway hands out a fresh residential IP per connection.
+
+## More
+
+Full gateway grammar and targeting codes: [docs.proxyhat.com/connecting](https://docs.proxyhat.com/connecting).
 
 ## License
 

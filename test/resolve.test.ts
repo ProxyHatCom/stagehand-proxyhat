@@ -42,10 +42,20 @@ describe("resolveCredentials", () => {
 
   it("skips sub-users that are out of traffic", async () => {
     listMock.mockResolvedValue([
-      { uuid: "1", name: "full", suspended_at: null, traffic_limit: 100, used_traffic: 100, proxy_username: "x", proxy_password: "y" },
+      { uuid: "1", name: "full", suspended_at: null, traffic_limit: 100, used_traffic: 100, is_traffic_limited: true, proxy_username: "x", proxy_password: "y" },
       { uuid: "2", name: "ok", suspended_at: null, traffic_limit: 100, used_traffic: 10, proxy_username: "gwu", proxy_password: "gwp" },
     ]);
     expect(await resolveCredentials({ apiKey: "ph_key" })).toEqual({ username: "gwu", password: "gwp" });
+  });
+
+  it("skips provisioning / non-active sub-users and zero-limit limited ones, accepts unlimited", async () => {
+    listMock.mockResolvedValue([
+      { uuid: "1", suspended_at: null, provisioning: true, traffic_limit: 0, used_traffic: 0, proxy_username: "prov", proxy_password: "y" },
+      { uuid: "2", suspended_at: null, lifecycle_status: "deleting", traffic_limit: 0, used_traffic: 0, proxy_username: "del", proxy_password: "y" },
+      { uuid: "3", suspended_at: null, lifecycle_status: "active", is_traffic_limited: true, traffic_limit: 0, used_traffic: 0, proxy_username: "zero", proxy_password: "y" },
+      { uuid: "4", suspended_at: null, lifecycle_status: "active", is_traffic_limited: false, traffic_limit: 0, used_traffic: 9, proxy_username: "free", proxy_password: "fp" },
+    ]);
+    expect(await resolveCredentials({ apiKey: "ph_key" })).toEqual({ username: "free", password: "fp" });
   });
 
   it("picks a named sub-user when subUser is given", async () => {
