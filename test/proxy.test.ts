@@ -67,4 +67,10 @@ describe("buildStagehandProxy", () => {
     const proxy = buildStagehandProxy(creds, { targeting: { country: "us", region: "california", city: "los_angeles" } });
     expect(proxy.username).toContain("region-california-city-los_angeles");
   });
+
+  it.each(["any", "ANY", " ", ""])("treats region %j as missing for the city check", (region) => {
+    expect(() => buildStagehandProxy(creds, { targeting: { country: "us", region, city: "los_angeles" } })).toThrow(
+      /city requires targeting.region/,
+    );
+  });
 });

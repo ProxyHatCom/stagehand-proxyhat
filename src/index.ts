@@ -1,10 +1,12 @@
 import { buildStagehandProxy, type StagehandProxy, type ProxyHatProxyOptions } from "./proxy.js";
 import { resolveCredentials, type CredentialOptions } from "./resolve.js";
+import { startLocalForwarder, type LocalForwarder } from "./forwarder.js";
 
 export type { StagehandProxy, ProxyHatProxyOptions, ResolvedCredentials } from "./proxy.js";
 export type { CredentialOptions } from "./resolve.js";
 export { buildStagehandProxy } from "./proxy.js";
 export { resolveCredentials } from "./resolve.js";
+export { startLocalForwarder, type LocalForwarder } from "./forwarder.js";
 
 /** Credentials + targeting for the ProxyHat gateway. */
 export interface ProxyHatOptions extends CredentialOptions, ProxyHatProxyOptions {}
@@ -29,21 +31,18 @@ export type ProxyhatStagehandConfig<T extends StagehandConfigLike> = Omit<
   "env" | "localBrowserLaunchOptions"
 > & {
   env: "LOCAL" | "BROWSERBASE";
-  localBrowserLaunchOptions: NonNullable<T["localBrowserLaunchOptions"]> & { proxy: StagehandProxy };
+  localBrowserLaunchOptions: NonNullable<T["localBrowserLaunchOptions"]> & { proxy: { server: string; bypass?: string } };
 };
 
 /**
- * Resolve credentials and build the proxy object for Stagehand's **local** browser.
- * This is the plain proxy — spread it into `localBrowserLaunchOptions.proxy` yourself:
+ * Resolve credentials and build the **credentialed** gateway proxy object
+ * (`{ server, username, password }`).
  *
- * ```ts
- * import { Stagehand } from "@browserbasehq/stagehand";
- * import { proxyhatProxy } from "stagehand-proxyhat";
- *
- * const proxy = await proxyhatProxy({ apiKey: process.env.PROXYHAT_API_KEY, targeting: { country: "us" } });
- * const stagehand = new Stagehand({ env: "LOCAL", localBrowserLaunchOptions: { proxy } });
- * await stagehand.init();
- * ```
+ * Stagehand's local browser cannot use it directly: 4.x throws "Authenticated local
+ * browser proxies are not supported yet" and 3.x drops the credentials. Use
+ * {@link proxyhatLaunchOptions}, {@link proxyhatLocalBrowser} or
+ * {@link proxyhatStagehandConfig}, which put a local credential-less forwarder in
+ * between. This function is for tools that do accept credentials.
  *
  * By default the proxy is a pinned **sticky** residential IP for the session; pass
  * `sticky: false` for a fresh rotating IP per connection.
@@ -53,72 +52,91 @@ export async function proxyhatProxy(options: ProxyHatOptions = {}): Promise<Stag
   return buildStagehandProxy(credentials, options);
 }
 
+/** Result of {@link proxyhatLaunchOptions}: launch options plus the forwarder cleanup. */
+export interface ProxyhatLaunchOptions<T> {
+  /** Pass to `localBrowser.launch()` (4.x) or `localBrowserLaunchOptions` (3.x). `proxy` is credential-less. */
+  launchOptions: T & { proxy: { server: string; bypass?: string } };
+  /** Stop the local forwarder. Call after the browser / Stagehand is closed. */
+  close(): Promise<void>;
+}
+
+async function startForwarded(options: ProxyHatOptions): Promise<LocalForwarder> {
+  return startLocalForwarder(await proxyhatProxy(options));
+}
+
 /**
- * Stagehand **4.x**: build the launch options for `localBrowser.launch()` — your own
- * `baseOptions` (headless, userDataDir, …) with the ProxyHat proxy set on `proxy`.
+ * Build Stagehand local-browser launch options (your own `baseOptions` plus a
+ * credential-less `proxy` pointing at a local forwarder that authenticates to
+ * ProxyHat). Works on 3.x (`localBrowserLaunchOptions`) and 4.x (`localBrowser.launch`).
+ * **Always call `close()`** when done, or the forwarder keeps the process alive.
  *
  * ```ts
- * import { Stagehand, localBrowser } from "@browserbasehq/stagehand";
- * import { proxyhatLaunchOptions } from "stagehand-proxyhat";
- *
- * const browser = await localBrowser.launch(await proxyhatLaunchOptions({ apiKey, targeting: { country: "us" } }));
+ * const { launchOptions, close } = await proxyhatLaunchOptions({ apiKey, targeting: { country: "us" } });
+ * const browser = await localBrowser.launch(launchOptions);
  * const stagehand = await Stagehand.create({ browser, model: "openai/gpt-4o" });
+ * // ...
+ * await stagehand.close();
+ * await close();
  * ```
- *
- * Also valid on 3.x as `localBrowserLaunchOptions`.
  */
 export async function proxyhatLaunchOptions<T extends Record<string, unknown> = Record<string, unknown>>(
   options: ProxyHatOptions = {},
   baseOptions?: T,
-): Promise<T & { proxy: StagehandProxy }> {
-  const proxy = await proxyhatProxy(options);
-  return { ...(baseOptions ?? ({} as T)), proxy };
+): Promise<ProxyhatLaunchOptions<T>> {
+  const fwd = await startForwarded(options);
+  return {
+    launchOptions: { ...(baseOptions ?? ({} as T)), proxy: fwd.proxy },
+    close: fwd.close,
+  };
 }
 
 /**
- * Stagehand **4.x** shortcut: launch a local browser behind ProxyHat and return the
- * `StagehandBrowser` to pass to `Stagehand.create({ browser })`. Imports
- * `@browserbasehq/stagehand` lazily and throws a clear error on 3.x (which has no
- * `localBrowser`; use {@link proxyhatStagehandConfig} there).
+ * Stagehand **4.x** shortcut: launch a local browser behind ProxyHat and return it
+ * (pass `browser` to `Stagehand.create({ browser })`) together with `close()` for the
+ * local forwarder. Imports `@browserbasehq/stagehand` lazily; throws a clear error on
+ * 3.x (use {@link proxyhatStagehandConfig} there). If the launch fails the forwarder
+ * is closed before the error propagates.
  */
 export async function proxyhatLocalBrowser(
   options: ProxyHatOptions = {},
   baseOptions?: Record<string, unknown>,
-): Promise<unknown> {
-  const launchOptions = await proxyhatLaunchOptions(options, baseOptions);
-  const mod = (await import("@browserbasehq/stagehand")) as {
-    localBrowser?: { launch(o: unknown): Promise<unknown> };
-  };
-  if (!mod.localBrowser) {
-    throw new Error(
-      "stagehand-proxyhat: this @browserbasehq/stagehand has no `localBrowser` (it is 3.x). " +
-        "Use proxyhatStagehandConfig() with `new Stagehand(config)` on 3.x, or upgrade to 4.x.",
-    );
+): Promise<{ browser: unknown; close(): Promise<void> }> {
+  const { launchOptions, close } = await proxyhatLaunchOptions(options, baseOptions);
+  try {
+    const mod = (await import("@browserbasehq/stagehand")) as {
+      localBrowser?: { launch(o: unknown): Promise<unknown> };
+    };
+    if (!mod.localBrowser) {
+      throw new Error(
+        "stagehand-proxyhat: this @browserbasehq/stagehand has no `localBrowser` (it is 3.x). " +
+          "Use proxyhatStagehandConfig() with `new Stagehand(config)` on 3.x, or upgrade to 4.x.",
+      );
+    }
+    return { browser: await mod.localBrowser.launch(launchOptions), close };
+  } catch (err) {
+    await close();
+    throw err;
   }
-  return mod.localBrowser.launch(launchOptions);
 }
 
 /**
  * **Stagehand 3.x only** (`new Stagehand({ env, localBrowserLaunchOptions })`; 4.x replaced
  * this with `Stagehand.create({ browser })` — use {@link proxyhatLocalBrowser} there).
- * Build a Stagehand constructor config routed through ProxyHat residential proxies.
- *
- * Returns a `ConstructorParams`-shaped object (v3 `V3Options`) with the ProxyHat
- * proxy set on `localBrowserLaunchOptions.proxy` — the Stagehand config key that
- * carries the local browser's proxy. Any `baseConfig` you pass is preserved and
- * merged under our proxy (model, systemPrompt, verbose, existing launch options,
- * etc.), so this composes with your own Stagehand setup:
+ * Build a Stagehand constructor config whose `localBrowserLaunchOptions.proxy` is the
+ * credential-less local forwarder. Any `baseConfig` you pass is preserved and merged
+ * (model, systemPrompt, verbose, existing launch options, …). Returns `{ config, close }`;
+ * call `close()` after `stagehand.close()`.
  *
  * ```ts
- * import { Stagehand } from "@browserbasehq/stagehand";
- * import { proxyhatStagehandConfig } from "stagehand-proxyhat";
- *
- * const config = await proxyhatStagehandConfig(
+ * const { config, close } = await proxyhatStagehandConfig(
  *   { apiKey: process.env.PROXYHAT_API_KEY, targeting: { country: "us" } },
  *   { model: "openai/gpt-4o", verbose: 1 },
  * );
  * const stagehand = new Stagehand(config); // env defaults to "LOCAL"
- * await stagehand.init(); // browser exits from a pinned US residential IP
+ * await stagehand.init();
+ * // ...
+ * await stagehand.close();
+ * await close();
  * ```
  *
  * `env` defaults to `"LOCAL"` (where the local proxy applies) but a `baseConfig.env`
@@ -128,15 +146,16 @@ export async function proxyhatLocalBrowser(
 export async function proxyhatStagehandConfig<T extends StagehandConfigLike = StagehandConfigLike>(
   options: ProxyHatOptions = {},
   baseConfig?: T,
-): Promise<ProxyhatStagehandConfig<T>> {
-  const proxy = await proxyhatProxy(options);
+): Promise<{ config: ProxyhatStagehandConfig<T>; close(): Promise<void> }> {
+  const fwd = await startForwarded(options);
   const base = baseConfig ?? ({} as T);
-  return {
+  const config = {
     env: "LOCAL",
     ...base,
     localBrowserLaunchOptions: {
       ...base.localBrowserLaunchOptions,
-      proxy,
+      proxy: fwd.proxy,
     },
   } as unknown as ProxyhatStagehandConfig<T>;
+  return { config, close: fwd.close };
 }

@@ -1,21 +1,37 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import * as stagehand from "@browserbasehq/stagehand";
 import { proxyhatLaunchOptions } from "../src/index.js";
 
 // Runs against the REAL installed Stagehand so an upstream API change (as 4.x was) can't hide.
 const v4 = "LocalBrowserLaunchOptionsSchema" in stagehand;
+const closers: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  while (closers.length) await closers.pop()!();
+});
+
+type Launch = (o: unknown) => Promise<unknown>;
+const launch = (): Launch => (stagehand as unknown as { localBrowser: { launch: Launch } }).localBrowser.launch;
 
 describe("real @browserbasehq/stagehand", () => {
-  it.runIf(v4)("4.x: launch options with our proxy pass Stagehand's own schema", async () => {
-    const schema = (stagehand as unknown as { LocalBrowserLaunchOptionsSchema: { parse(v: unknown): { proxy?: unknown } } })
-      .LocalBrowserLaunchOptionsSchema;
-    const opts = await proxyhatLaunchOptions(
+  it.runIf(v4)("4.x: Stagehand's own launch validation rejects credentialed proxies", async () => {
+    await expect(
+      launch()({ executablePath: "/nonexistent/chrome", proxy: { server: "http://gate.proxyhat.com:8080", username: "u", password: "p" } }),
+    ).rejects.toThrow(/Authenticated local browser proxies are not supported/);
+  });
+
+  it.runIf(v4)("4.x: our forwarder options pass launch validation (fails later, at the missing Chrome)", async () => {
+    const { launchOptions, close } = await proxyhatLaunchOptions(
       { username: "u", password: "p", targeting: { country: "us" } },
-      { headless: true },
+      { executablePath: "/nonexistent/chrome", headless: true },
     );
-    const parsed = schema.parse(opts);
-    expect(parsed.proxy).toMatchObject({ server: "http://gate.proxyhat.com:8080", password: "p" });
-    expect(typeof (stagehand as unknown as { localBrowser: { launch: unknown } }).localBrowser.launch).toBe("function");
+    closers.push(close);
+    expect(launchOptions.proxy.server).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const err = await launch()(launchOptions).then(
+      () => "launched",
+      (e: Error) => e.message,
+    );
+    expect(err).not.toMatch(/Authenticated local browser proxies/);
+    expect(err).not.toBe("launched");
   });
 
   it.runIf(!v4)("3.x: exports Stagehand (constructor config shape is used)", () => {
