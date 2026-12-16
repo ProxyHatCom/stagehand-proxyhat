@@ -1,8 +1,18 @@
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { anonymizeProxy, closeAnonymizedProxy } from "proxy-chain";
 import { startLocalForwarder } from "../src/forwarder.js";
+
+vi.mock("proxy-chain", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("proxy-chain")>();
+  return {
+    ...actual,
+    anonymizeProxy: vi.fn(actual.anonymizeProxy),
+    closeAnonymizedProxy: vi.fn(actual.closeAnonymizedProxy),
+  };
+});
 
 const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -23,7 +33,7 @@ async function fakeUpstream() {
     clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
     clientSocket.on("data", () => clientSocket.end("PONG"));
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   cleanup.push(() => {
     for (const s of sockets) s.destroy();
     server.close();
@@ -53,6 +63,15 @@ function connectThrough(port: number, target: string, headers = ""): Promise<{ h
 }
 
 describe("startLocalForwarder", () => {
+  it("uses remote DNS for SOCKS5 upstreams while keeping the local proxy HTTP", async () => {
+    vi.mocked(anonymizeProxy).mockResolvedValueOnce("http://127.0.0.1:12345");
+    vi.mocked(closeAnonymizedProxy).mockResolvedValueOnce(true);
+    const fwd = await startLocalForwarder({ server: "socks5://gateway.test:1080", username: "u", password: "p" });
+    cleanup.push(fwd.close);
+    expect(anonymizeProxy).toHaveBeenLastCalledWith({ url: "socks5h://u:p@gateway.test:1080", port: 0 });
+    expect(fwd.proxy.server).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  });
+
   it("returns a credential-less loopback proxy and relays CONNECT with Proxy-Authorization", async () => {
     const up = await fakeUpstream();
     const fwd = await startLocalForwarder({

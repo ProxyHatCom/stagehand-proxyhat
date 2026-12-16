@@ -20,6 +20,8 @@ export interface LocalForwarder {
 /** Start a local unauthenticated forwarder to the (credentialed) ProxyHat gateway proxy. */
 export async function startLocalForwarder(upstream: StagehandProxy): Promise<LocalForwarder> {
   const url = new URL(upstream.server);
+  // Let the gateway resolve destination names for plain HTTP requests too.
+  if (url.protocol === "socks5:") url.protocol = "socks5h:";
   url.username = encodeURIComponent(upstream.username);
   url.password = encodeURIComponent(upstream.password);
   const server = await anonymizeProxy({ url: url.toString(), port: 0 });

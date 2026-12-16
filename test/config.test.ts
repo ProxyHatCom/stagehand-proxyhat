@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 const listMock = vi.fn();
 const upstreams: Array<{ server: string; username: string; password: string; bypass?: string }> = [];
@@ -42,7 +42,7 @@ describe("proxyhatProxy", () => {
 
   it("uses SDK-resolved credentials from an API key", async () => {
     listMock.mockResolvedValue([
-      { uuid: "2", name: "live", suspended_at: null, traffic_limit: 0, used_traffic: 5, proxy_username: "gwu", proxy_password: "gwp" },
+      { uuid: "2", name: "live", lifecycle_status: "active", suspended_at: null, traffic_limit: 0, used_traffic: 5, proxy_username: "gwu", proxy_password: "gwp" },
     ]);
     const proxy = await proxyhatProxy({ apiKey: "ph_key", targeting: { country: "us" } });
     expect(proxy.server).toBe("http://gate.proxyhat.com:8080");
@@ -104,6 +104,8 @@ describe("proxyhatStagehandConfig", () => {
         },
       } as const,
     );
+    expectTypeOf(config.localBrowserLaunchOptions.headless).toEqualTypeOf<false>();
+    expectTypeOf(config.localBrowserLaunchOptions.proxy).toEqualTypeOf<{ server: string; bypass?: string }>();
     expect(config.model).toBe("openai/gpt-4o");
     expect(config.verbose).toBe(1);
     expect(config.systemPrompt).toBe("be concise");
@@ -118,7 +120,7 @@ describe("proxyhatStagehandConfig", () => {
 
   it("resolves credentials from an API key via the SDK", async () => {
     listMock.mockResolvedValue([
-      { uuid: "2", name: "live", suspended_at: null, traffic_limit: 0, used_traffic: 5, proxy_username: "gwu", proxy_password: "gwp" },
+      { uuid: "2", name: "live", lifecycle_status: "active", suspended_at: null, traffic_limit: 0, used_traffic: 5, proxy_username: "gwu", proxy_password: "gwp" },
     ]);
     await proxyhatStagehandConfig({ apiKey: "ph_key", targeting: { country: "us" } });
     expect(last().username).toContain("gwu-country-us");
@@ -133,7 +135,12 @@ describe("proxyhatStagehandConfig", () => {
 
 describe("proxyhatLaunchOptions", () => {
   it("returns credential-less launch options merged over base options, plus close()", async () => {
-    const { launchOptions, close } = await proxyhatLaunchOptions({ username: "u", password: "p" }, { headless: true });
+    const { launchOptions, close } = await proxyhatLaunchOptions(
+      { username: "u", password: "p" },
+      { headless: true, proxy: { server: "http://ignored:1", username: "old", password: "old" } } as const,
+    );
+    expectTypeOf(launchOptions.headless).toEqualTypeOf<true>();
+    expectTypeOf(launchOptions.proxy).toEqualTypeOf<{ server: string; bypass?: string }>();
     expect(launchOptions).toEqual({ headless: true, proxy: { server: "http://127.0.0.1:55555" } });
     await close();
     expect(closeMock).toHaveBeenCalledTimes(1);

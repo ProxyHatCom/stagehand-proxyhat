@@ -25,13 +25,15 @@ export interface StagehandConfigLike {
   localBrowserLaunchOptions?: Record<string, unknown>;
 }
 
+type ForwardedLaunchOptions<T> = Omit<T, "proxy"> & { proxy: LocalForwarder["proxy"] };
+
 /** The config {@link proxyhatStagehandConfig} returns: `baseConfig` with the ProxyHat proxy merged in. */
 export type ProxyhatStagehandConfig<T extends StagehandConfigLike> = Omit<
   T,
   "env" | "localBrowserLaunchOptions"
 > & {
   env: "LOCAL" | "BROWSERBASE";
-  localBrowserLaunchOptions: NonNullable<T["localBrowserLaunchOptions"]> & { proxy: { server: string; bypass?: string } };
+  localBrowserLaunchOptions: ForwardedLaunchOptions<NonNullable<T["localBrowserLaunchOptions"]>>;
 };
 
 /**
@@ -55,7 +57,7 @@ export async function proxyhatProxy(options: ProxyHatOptions = {}): Promise<Stag
 /** Result of {@link proxyhatLaunchOptions}: launch options plus the forwarder cleanup. */
 export interface ProxyhatLaunchOptions<T> {
   /** Pass to `localBrowser.launch()` (4.x) or `localBrowserLaunchOptions` (3.x). `proxy` is credential-less. */
-  launchOptions: T & { proxy: { server: string; bypass?: string } };
+  launchOptions: ForwardedLaunchOptions<T>;
   /** Stop the local forwarder. Call after the browser / Stagehand is closed. */
   close(): Promise<void>;
 }
@@ -72,11 +74,23 @@ async function startForwarded(options: ProxyHatOptions): Promise<LocalForwarder>
  *
  * ```ts
  * const { launchOptions, close } = await proxyhatLaunchOptions({ apiKey, targeting: { country: "us" } });
- * const browser = await localBrowser.launch(launchOptions);
- * const stagehand = await Stagehand.create({ browser, model: "openai/gpt-4o" });
- * // ...
- * await stagehand.close();
- * await close();
+ * try {
+ *   const browser = await localBrowser.launch(launchOptions);
+ *   try {
+ *     const stagehand = await Stagehand.create({ browser, model: { modelName: "openai/gpt-4o" } });
+ *     try {
+ *       const [page] = await browser.context.pages();
+ *       await page.goto("https://httpbin.org/ip");
+ *       console.log(await page.locator("body").textContent());
+ *     } finally {
+ *       await stagehand.close();
+ *     }
+ *   } finally {
+ *     await browser.close();
+ *   }
+ * } finally {
+ *   await close();
+ * }
  * ```
  */
 export async function proxyhatLaunchOptions<T extends Record<string, unknown> = Record<string, unknown>>(
@@ -90,21 +104,28 @@ export async function proxyhatLaunchOptions<T extends Record<string, unknown> = 
   };
 }
 
+// Infer from the consumer's peer. Stagehand 3.x has no localBrowser export
+// and this helper always throws there.
+type LocalBrowserInstance = typeof import("@browserbasehq/stagehand") extends {
+  localBrowser: { launch(...args: never[]): Promise<infer Browser> };
+} ? Browser : never;
+
 /**
  * Stagehand **4.x** shortcut: launch a local browser behind ProxyHat and return it
  * (pass `browser` to `Stagehand.create({ browser })`) together with `close()` for the
  * local forwarder. Imports `@browserbasehq/stagehand` lazily; throws a clear error on
  * 3.x (use {@link proxyhatStagehandConfig} there). If the launch fails the forwarder
- * is closed before the error propagates.
+ * is closed before the error propagates. After success, close Stagehand, then
+ * the browser, then the forwarder.
  */
 export async function proxyhatLocalBrowser(
   options: ProxyHatOptions = {},
   baseOptions?: Record<string, unknown>,
-): Promise<{ browser: unknown; close(): Promise<void> }> {
+): Promise<{ browser: LocalBrowserInstance; close(): Promise<void> }> {
   const { launchOptions, close } = await proxyhatLaunchOptions(options, baseOptions);
   try {
     const mod = (await import("@browserbasehq/stagehand")) as {
-      localBrowser?: { launch(o: unknown): Promise<unknown> };
+      localBrowser?: { launch(o: unknown): Promise<LocalBrowserInstance> };
     };
     if (!mod.localBrowser) {
       throw new Error(

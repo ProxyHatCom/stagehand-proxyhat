@@ -20,8 +20,8 @@ function env(name: string): string | undefined {
 }
 
 /**
- * A sub-user the gateway will actually serve: `lifecycle_status` "active" (a missing
- * field counts as active), not provisioning (401 until registered), not suspended.
+ * Auto-selection requires an explicit active status and excludes provisioning
+ * and suspended sub-users.
  * A traffic limit binds only when `is_traffic_limited` is set — then `traffic_limit: 0`
  * means no traffic, never unlimited.
  */
@@ -35,7 +35,7 @@ function isUsableSubUser(s: unknown): boolean {
     used_traffic: number;
   };
   if (u.suspended_at || u.provisioning) return false;
-  if (u.lifecycle_status && u.lifecycle_status !== "active") return false;
+  if (u.lifecycle_status !== "active") return false;
   if (u.is_traffic_limited) return u.used_traffic < u.traffic_limit;
   return true;
 }
@@ -70,7 +70,7 @@ export async function resolveCredentials(options: CredentialOptions = {}): Promi
     throw new Error(
       want
         ? `stagehand-proxyhat: no sub-user matched "${want}" (or it has no proxy credentials).`
-        : "stagehand-proxyhat: no usable sub-user found (all suspended or out of traffic). " +
+        : "stagehand-proxyhat: no usable sub-user found (none active with available traffic). " +
           "Create one, top up, or pass { subUser }.",
     );
   }

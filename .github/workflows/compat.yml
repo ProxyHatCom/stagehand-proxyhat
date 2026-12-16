@@ -39,6 +39,8 @@ jobs:
       - name: Install latest upstreams
         run: npm install --no-save @browserbasehq/stagehand@${{ matrix.stagehand }} proxyhat@latest
       - run: npm run build
+      - run: npm run typecheck:v4
+        if: matrix.stagehand == 'latest'
       - run: npm test
       - name: Open an issue on failure
         if: failure()

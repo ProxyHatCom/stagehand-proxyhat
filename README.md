@@ -25,7 +25,7 @@ npm install stagehand-proxyhat
 
 ## Why a local forwarder
 
-Stagehand's local browser cannot use ProxyHat's `username`/`password` directly: **4.x** throws *"Authenticated local browser proxies are not supported yet"* and **3.x** drops the credentials (every request would get a `407`). So this package starts a tiny local forwarder (via [`proxy-chain`](https://www.npmjs.com/package/proxy-chain)) on `127.0.0.1:<random port>` that adds the ProxyHat credentials, and hands Stagehand a credential-less `http://127.0.0.1:<port>` proxy. Always call the returned **`close()`** when you are done (after `stagehand.close()`), otherwise the forwarder keeps the Node process alive.
+Stagehand's local browser cannot use ProxyHat's `username`/`password` directly: **4.x** throws *"Authenticated local browser proxies are not supported yet"* and **3.x** drops the credentials (every request would get a `407`). So this package starts a tiny local forwarder (via [`proxy-chain`](https://www.npmjs.com/package/proxy-chain)) on `127.0.0.1:<random port>` that adds the ProxyHat credentials, and hands Stagehand a credential-less `http://127.0.0.1:<port>` proxy. Close Stagehand first. On 4.x, also close the independently launched browser. Always call the returned **`close()`** last so the forwarder releases its port and Node can exit.
 
 ## Quick start (Stagehand 4.x)
 
@@ -35,15 +35,26 @@ Stagehand 4 replaced `new Stagehand({ env, localBrowserLaunchOptions })` with `S
 import { Stagehand } from "@browserbasehq/stagehand";
 import { proxyhatLocalBrowser } from "stagehand-proxyhat";
 
-// An API key auto-selects an active residential sub-user.
 const { browser, close } = await proxyhatLocalBrowser(
   { apiKey: process.env.PROXYHAT_API_KEY, targeting: { country: "us" } },
-  { headless: true }, // any other localBrowser.launch() option
+  { headless: true },
 );
-const stagehand = await Stagehand.create({ browser, model: "openai/gpt-4o" });
-// ... run your agent ...
-await stagehand.close();
-await close(); // stop the local forwarder
+try {
+  const stagehand = await Stagehand.create({ browser, model: { modelName: "openai/gpt-4o" } });
+  try {
+    const [page] = await browser.context.pages();
+    await page.goto("https://httpbin.org/ip");
+    console.log(await page.locator("body").textContent());
+  } finally {
+    await stagehand.close();
+  }
+} finally {
+  try {
+    await browser.close();
+  } finally {
+    await close();
+  }
+}
 ```
 
 Prefer to call `localBrowser.launch` yourself? `const { launchOptions, close } = await proxyhatLaunchOptions({ apiKey, targeting }, baseOptions)` returns the launch options with a credential-less `proxy` set.

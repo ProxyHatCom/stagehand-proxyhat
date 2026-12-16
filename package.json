@@ -22,7 +22,8 @@
   ],
   "scripts": {
     "build": "tsup",
-    "lint": "tsc --noEmit",
+    "lint": "tsc -p tsconfig.lint.json",
+    "typecheck:v4": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution bundler examples/v4.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "prepublishOnly": "npm run build"
