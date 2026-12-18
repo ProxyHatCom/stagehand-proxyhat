@@ -13,7 +13,7 @@ Route [Stagehand](https://stagehand.dev)'s local browser through [ProxyHat](http
 
 ## Why
 
-[Stagehand](https://github.com/browserbase/stagehand) drives an AI agent over a browser (Playwright under the hood). When you run it **locally** (`env: "LOCAL"`), that browser goes out from your own datacenter IP — which gets your agent blocked, CAPTCHA'd, and rate-limited. This package plugs ProxyHat's residential IPs (50M+ across 195+ countries) into Stagehand's local browser through its first-class proxy option, and maps **each Stagehand instance to one pinned residential IP** for its whole agent session — mimicking a real user. No boilerplate.
+[Stagehand](https://github.com/browserbase/stagehand) drives an AI agent over a browser (Playwright under the hood). When you run it **locally** (`env: "LOCAL"`), that browser goes out from your own datacenter IP — which gets your agent blocked, CAPTCHA'd, and rate-limited. This package plugs ProxyHat's residential IPs (50M+ across 150+ countries) into Stagehand's local browser through its first-class proxy option, and maps **each Stagehand instance to one pinned residential IP** for its whole agent session — mimicking a real user. No boilerplate.
 
 ## Install
 
